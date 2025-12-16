@@ -1,0 +1,1403 @@
+================================================================================
+PROJECT SUMMARY
+================================================================================
+
+Generated: 2025-12-16T02:14:29Z
+Root: C:\Users\User\Documents\GitHub\SmartNoteSystem
+Python: 3.13.5
+
+================================================================================
+PROJECT TREE
+================================================================================
+
+SmartNoteSystem/
+├── .github/
+│   ├── workflows/
+│   │   ├── ci.yml
+│   │   └── uptime.yml
+│   └── dependabot.yml
+├── data/
+│   └── notes.json
+├── smartnotes/
+│   ├── __init__.py
+│   ├── chunking.py
+│   ├── embeddings.py
+│   ├── search.py
+│   └── storage.py
+├── app.py
+├── cli.py
+├── dump.txt
+├── dump_project.py
+├── README.md
+└── requirements.txt
+
+Directories: 4  Files: 15
+
+================================================================================
+FILE CONTENTS
+================================================================================
+
+================================================================================
+// Path: README.md
+================================================================================
+
+# Smart Notes — Semantic Search with SBERT & Streamlit
+
+[![CI](https://github.com/RealTimGFM/SmartNoteSystem/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/RealTimGFM/SmartNoteSystem/actions/workflows/ci.yml)
+[![Uptime Check](https://github.com/RealTimGFM/SmartNoteSystem/actions/workflows/uptime.yml/badge.svg?branch=main)](https://github.com/RealTimGFM/SmartNoteSystem/actions/workflows/uptime.yml)
+[![Live App](https://img.shields.io/badge/Streamlit-Live%20App-brightgreen?logo=streamlit)](https://smartnote.streamlit.app)
+
+Search your notes by meaning (not just keywords). This app converts notes to Sentence-BERT embeddings and ranks results with cosine similarity. It ships with a clean Streamlit UI and a tiny CLI.
+
+## Live Demo
+
+- https://smartnote.streamlit.app
+
+## Features
+
+- Reactive UI (Streamlit): type to search, results update instantly
+- Add / import / export notes (JSON)
+- Categories & tags with filters
+- Chunk long notes by word count
+- Save / load embeddings for faster startup
+- CLI for terminal searches
+- CPU-friendly; GPU optional
+
+---
+
+## Quickstart (Local)
+
+```bash
+# Clone
+git clone https://github.com/RealTimGFM/SmartNoteSystem.git
+cd SmartNoteSystem
+
+# (Recommended) create a virtual env
+python -m venv .venv
+
+# Windows
+.venv\Scripts\activate
+
+# macOS / Linux
+source .venv/bin/activate
+
+# Install deps
+pip install -r requirements.txt
+
+# Run the app
+streamlit run app.py
+# Open: http://localhost:8501
+```
+
+> Note: First run downloads the SBERT model (~100 MB). CPU is fine; ignore CUDA/GPU warnings.
+
+---
+
+## Using the App
+
+1. Add notes in the sidebar (or import a JSON).
+2. Enter a query (e.g., “How do Python lists work?”).
+3. Adjust Top K / Min similarity; filter by Category / Tags.
+4. Click **Save notes** to write to `data/notes.json`.
+5. Optionally **Save embeddings** to `models/note_embeddings.npy` (and load later).
+
+**Streamlit Cloud note:** Streamlit Community Cloud apps can sleep/cold-start. Treat exports as your “source of truth” if you care about keeping notes long-term.
+
+---
+
+## CLI Usage
+
+```bash
+python cli.py --query "object oriented programming" --top_k 5 --min_similarity 0.4
+```
+
+---
+
+## Project Structure
+
+```
+SmartNoteSystem/
+├─ app.py                     # Streamlit UI (entrypoint)
+├─ cli.py                     # Terminal search tool
+├─ smartnotes/
+│  ├─ __init__.py
+│  ├─ embeddings.py           # SBERT loading + encoding
+│  ├─ search.py               # cosine search, filters
+│  ├─ storage.py              # load/save notes JSON
+│  └─ chunking.py             # split long notes
+├─ data/
+│  └─ notes.json              # sample notes (edit/replace)
+├─ models/                    # optional saved embeddings
+└─ requirements.txt
+```
+
+---
+
+## How It Works
+
+- Model: `all-MiniLM-L6-v2` (Sentence-Transformers) → 384-dim embeddings
+- Similarity: cosine similarity (dot product on L2-normalized vectors)
+- Ranking: sort by similarity, highest first
+
+---
+
+## Deployment (Streamlit Community Cloud)
+
+This project is deployed on Streamlit Community Cloud using:
+
+- **Entrypoint:** `app.py`
+- **Auto-deploy:** pushing to the connected branch triggers a redeploy
+- **Python version:** Streamlit Community Cloud defaults to Python 3.12 (configurable in Advanced settings)
+
+Live app: https://smartnote.streamlit.app
+
+---
+
+## DevOps & Automation
+
+This repo includes lightweight, CV-friendly automation:
+
+### CI (GitHub Actions)
+
+Workflow: `.github/workflows/ci.yml`
+
+Runs on pushes + pull requests to `main`:
+- installs dependencies
+- runs quick sanity checks (lint/compile/import)
+- runs tests automatically if you add a `tests/` folder
+
+### Uptime Check (GitHub Actions)
+
+Workflow: `.github/workflows/uptime.yml`
+
+- Pings the live Streamlit URL on a schedule
+- Uses long timeouts + retries to tolerate Streamlit “sleep mode”
+- If it still fails after retries, it opens/updates a GitHub Issue
+
+### Dependabot (Automated dependency PRs)
+
+Config: `.github/dependabot.yml`
+
+- Weekly dependency update PRs for `requirements.txt`
+
+---
+
+## Tips & Performance
+
+- Keep notes focused on a single concept for best matches.
+- Chunk long documents to improve recall.
+- Save embeddings to `models/` to avoid recomputation after restart.
+- Use Category and Tags for quick metadata filtering.
+
+---
+
+## Troubleshooting
+
+- Model download fails → check internet; retry; `streamlit cache clear`
+- No results → lower Min similarity, add more notes, or chunk long text
+- High RAM → keep notes concise; save & load embeddings
+- Windows symlink warnings → safe to ignore
+
+---
+
+## License
+
+MIT — do anything
+
+
+================================================================================
+// Path: app.py
+================================================================================
+
+
+import json
+import hashlib
+from pathlib import Path
+import numpy as np
+import streamlit as st
+
+from smartnotes.storage import load_notes, save_notes
+from smartnotes.search import to_uniform_notes, compute_embeddings, cosine_search
+from smartnotes.chunking import chunk_note
+
+st.set_page_config(page_title="Smart Notes (Semantic Search)", layout="wide")
+st.title("🗒️ Smart Notes — Semantic Search (SBERT)")
+st.caption("Search by meaning, not keywords. Model: all-MiniLM-L6-v2")
+
+DATA_PATH = Path(__file__).resolve().parent / "data" / "notes.json"
+EMB_PATH = Path(__file__).resolve().parent / "models" / "note_embeddings.npy"
+
+if "notes" not in st.session_state:
+    st.session_state.notes = to_uniform_notes(load_notes(DATA_PATH))
+if "note_embs" not in st.session_state:
+    st.session_state.note_embs = None
+if "last_hash" not in st.session_state:
+    st.session_state.last_hash = ""
+
+def notes_hash(notes):
+    payload = json.dumps(notes, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    import hashlib
+    return hashlib.sha256(payload).hexdigest()
+
+with st.sidebar:
+    st.header("📚 Notes Manager")
+    with st.expander("➕ Add a Note"):
+        content = st.text_area("Content", height=120)
+        col1, col2 = st.columns(2)
+        with col1:
+            category = st.text_input("Category", value="General")
+        with col2:
+            tags_csv = st.text_input("Tags (comma-separated)", value="")
+        if st.button("Add Note", type="primary"):
+            if content.strip():
+                tags = [t.strip() for t in tags_csv.split(",") if t.strip()]
+                st.session_state.notes.append({"content": content.strip(), "category": category.strip() or "General", "tags": tags})
+                st.success("Note added.")
+            else:
+                st.warning("Please enter some content.")
+
+    with st.expander("🪓 Chunk a Long Note"):
+        long_note = st.text_area("Paste long note", height=120)
+        max_words = st.slider("Max words per chunk", 10, 120, 50, 5)
+        if st.button("Create Chunks"):
+            if long_note.strip():
+                chunks = chunk_note(long_note, max_words=max_words)
+                for ch in chunks:
+                    st.session_state.notes.append({"content": ch, "category": "Chunked", "tags": ["chunk"]})
+                st.success(f"Added {len(chunks)} chunks.")
+            else:
+                st.warning("Please paste a note to chunk.")
+
+    with st.expander("📥 Import / 📤 Export"):
+        uploaded = st.file_uploader("Import notes (JSON list)", type=["json"])
+        if uploaded:
+            try:
+                data = json.load(uploaded)
+                st.session_state.notes.extend(to_uniform_notes(data))
+                st.success(f"Imported {len(data)} notes.")
+            except Exception as e:
+                st.error(f"Import failed: {e}")
+        if st.button("Export notes.json"):
+            st.download_button(
+                "Download notes.json",
+                data=json.dumps(st.session_state.notes, ensure_ascii=False, indent=2).encode("utf-8"),
+                file_name="notes.json",
+                mime="application/json",
+                use_container_width=True
+            )
+
+    if st.button("💾 Save notes to disk"):
+        save_notes(st.session_state.notes, DATA_PATH)
+        st.success(f"Saved to {DATA_PATH}")
+
+current_hash = notes_hash(st.session_state.notes)
+if current_hash != st.session_state.last_hash:
+    st.session_state.note_embs = None
+
+colA, colB = st.columns([2, 1])
+with colA:
+    st.subheader("🔎 Search")
+    query = st.text_input("Type a question or concept", placeholder="e.g., How do Python lists work?")
+    top_k = st.slider("Top K results", 1, 20, 5)
+    min_sim = st.slider("Minimum similarity", 0.0, 1.0, 0.0, 0.01)
+with colB:
+    st.subheader("Filters")
+    categories = sorted(set(n.get("category", "General") for n in st.session_state.notes))
+    selected_cat = st.selectbox("Category", options=["(any)"] + categories)
+    tags_filter = st.text_input("Required tags (comma-separated)", value="")
+    req_tags = [t.strip() for t in tags_filter.split(",") if t.strip()]
+
+if query:
+    if st.session_state.note_embs is None:
+        with st.spinner("Encoding notes (downloads model on first run)..."):
+            st.session_state.note_embs = compute_embeddings(st.session_state.notes)
+            st.session_state.last_hash = current_hash
+
+    category_param = None if selected_cat == "(any)" else selected_cat
+    results = cosine_search(
+        query=query,
+        notes=st.session_state.notes,
+        note_embs=st.session_state.note_embs,
+        top_k=top_k,
+        min_similarity=min_sim,
+        category=category_param,
+        required_tags=req_tags if req_tags else None
+    )
+
+    st.write(f"**Found {len(results)} result(s).**")
+    for i, r in enumerate(results, 1):
+        n = r['note']
+        with st.container(border=True):
+            st.markdown(f"**{i}. Similarity:** `{r['similarity']:.3f}`  "
+                        f"**Category:** `{n.get('category','General')}`  — "
+                        f"**Tags:** `{', '.join(n.get('tags', [])) or '(none)'}`")
+            st.write(n.get('content','').strip())
+else:
+    st.info("Enter a search query to begin. Add notes from the sidebar.")
+
+st.markdown("---")
+st.subheader("📄 All Notes")
+st.dataframe(
+    [{"content": n.get("content",""), "category": n.get("category","General"),
+        "tags": ", ".join(n.get("tags", []))} for n in st.session_state.notes],
+    use_container_width=True, height=300
+)
+
+col1, col2 = st.columns(2)
+with col1:
+    if st.button("💽 Save embeddings (.npy)"):
+        if st.session_state.note_embs is None:
+            st.warning("No embeddings yet. Run a search first.")
+        else:
+            np.save(EMB_PATH, st.session_state.note_embs)
+            st.success(f"Saved: {EMB_PATH}")
+with col2:
+    if st.button("📂 Load embeddings (.npy)"):
+        if EMB_PATH.exists():
+            st.session_state.note_embs = np.load(EMB_PATH)
+            st.success(f"Loaded: {EMB_PATH}")
+        else:
+            st.warning("No saved embeddings found.")
+
+
+================================================================================
+// Path: cli.py
+================================================================================
+
+
+import argparse, json
+from pathlib import Path
+from smartnotes.storage import load_notes
+from smartnotes.search import to_uniform_notes, compute_embeddings, cosine_search
+
+def main():
+    ap = argparse.ArgumentParser(description="Semantic search over notes (CLI)")
+    ap.add_argument("--query", required=True, help="Your search query")
+    ap.add_argument("--top_k", type=int, default=5, help="Number of results")
+    ap.add_argument("--min_similarity", type=float, default=0.0, help="Min cosine similarity (0..1)")
+    ap.add_argument("--data", default=str(Path(__file__).resolve().parent / "data" / "notes.json"))
+    args = ap.parse_args()
+
+    notes = to_uniform_notes(load_notes(args.data))
+    embs = compute_embeddings(notes)
+    results = cosine_search(args.query, notes, embs, top_k=args.top_k, min_similarity=args.min_similarity)
+    for i, r in enumerate(results, 1):
+        print(f"\n{i}. sim={r['similarity']:.3f} | cat={r['note'].get('category')} | tags={','.join(r['note'].get('tags', []))}")
+        print(r['note']['content'])
+
+if __name__ == "__main__":
+    main()
+
+
+================================================================================
+// Path: dump.txt
+================================================================================
+
+================================================================================
+PROJECT SUMMARY
+================================================================================
+
+Generated: 2025-12-16T02:14:29Z
+Root: C:\Users\User\Documents\GitHub\SmartNoteSystem
+Python: 3.13.5
+
+================================================================================
+PROJECT TREE
+================================================================================
+
+SmartNoteSystem/
+├── .github/
+│   ├── workflows/
+│   │   ├── ci.yml
+│   │   └── uptime.yml
+│   └── dependabot.yml
+├── data/
+│   └── notes.json
+├── smartnotes/
+│   ├── __init__.py
+│   ├── chunking.py
+│   ├── embeddings.py
+│   ├── search.py
+│   └── storage.py
+├── app.py
+├── cli.py
+├── dump.txt
+├── dump_project.py
+├── README.md
+└── requirements.txt
+
+Directories: 4  Files: 15
+
+================================================================================
+FILE CONTENTS
+================================================================================
+
+================================================================================
+// Path: README.md
+================================================================================
+
+# Smart Notes — Semantic Search with SBERT & Streamlit
+
+[![CI](https://github.com/RealTimGFM/SmartNoteSystem/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/RealTimGFM/SmartNoteSystem/actions/workflows/ci.yml)
+[![Uptime Check](https://github.com/RealTimGFM/SmartNoteSystem/actions/workflows/uptime.yml/badge.svg?branch=main)](https://github.com/RealTimGFM/SmartNoteSystem/actions/workflows/uptime.yml)
+[![Live App](https://img.shields.io/badge/Streamlit-Live%20App-brightgreen?logo=streamlit)](https://smartnote.streamlit.app)
+
+Search your notes by meaning (not just keywords). This app converts notes to Sentence-BERT embeddings and ranks results with cosine similarity. It ships with a clean Streamlit UI and a tiny CLI.
+
+## Live Demo
+
+- https://smartnote.streamlit.app
+
+## Features
+
+- Reactive UI (Streamlit): type to search, results update instantly
+- Add / import / export notes (JSON)
+- Categories & tags with filters
+- Chunk long notes by word count
+- Save / load embeddings for faster startup
+- CLI for terminal searches
+- CPU-friendly; GPU optional
+
+---
+
+## Quickstart (Local)
+
+```bash
+# Clone
+git clone https://github.com/RealTimGFM/SmartNoteSystem.git
+cd SmartNoteSystem
+
+# (Recommended) create a virtual env
+python -m venv .venv
+
+# Windows
+.venv\Scripts\activate
+
+# macOS / Linux
+source .venv/bin/activate
+
+# Install deps
+pip install -r requirements.txt
+
+# Run the app
+streamlit run app.py
+# Open: http://localhost:8501
+```
+
+> Note: First run downloads the SBERT model (~100 MB). CPU is fine; ignore CUDA/GPU warnings.
+
+---
+
+## Using the App
+
+1. Add notes in the sidebar (or import a JSON).
+2. Enter a query (e.g., “How do Python lists work?”).
+3. Adjust Top K / Min similarity; filter by Category / Tags.
+4. Click **Save notes** to write to `data/notes.json`.
+5. Optionally **Save embeddings** to `models/note_embeddings.npy` (and load later).
+
+**Streamlit Cloud note:** Streamlit Community Cloud apps can sleep/cold-start. Treat exports as your “source of truth” if you care about keeping notes long-term.
+
+---
+
+## CLI Usage
+
+```bash
+python cli.py --query "object oriented programming" --top_k 5 --min_similarity 0.4
+```
+
+---
+
+## Project Structure
+
+```
+SmartNoteSystem/
+├─ app.py                     # Streamlit UI (entrypoint)
+├─ cli.py                     # Terminal search tool
+├─ smartnotes/
+│  ├─ __init__.py
+│  ├─ embeddings.py           # SBERT loading + encoding
+│  ├─ search.py               # cosine search, filters
+│  ├─ storage.py              # load/save notes JSON
+│  └─ chunking.py             # split long notes
+├─ data/
+│  └─ notes.json              # sample notes (edit/replace)
+├─ models/                    # optional saved embeddings
+└─ requirements.txt
+```
+
+---
+
+## How It Works
+
+- Model: `all-MiniLM-L6-v2` (Sentence-Transformers) → 384-dim embeddings
+- Similarity: cosine similarity (dot product on L2-normalized vectors)
+- Ranking: sort by similarity, highest first
+
+---
+
+## Deployment (Streamlit Community Cloud)
+
+This project is deployed on Streamlit Community Cloud using:
+
+- **Entrypoint:** `app.py`
+- **Auto-deploy:** pushing to the connected branch triggers a redeploy
+- **Python version:** Streamlit Community Cloud defaults to Python 3.12 (configurable in Advanced settings)
+
+Live app: https://smartnote.streamlit.app
+
+---
+
+## DevOps & Automation
+
+This repo includes lightweight, CV-friendly automation:
+
+### CI (GitHub Actions)
+
+Workflow: `.github/workflows/ci.yml`
+
+Runs on pushes + pull requests to `main`:
+- installs dependencies
+- runs quick sanity checks (lint/compile/import)
+- runs tests automatically if you add a `tests/` folder
+
+### Uptime Check (GitHub Actions)
+
+Workflow: `.github/workflows/uptime.yml`
+
+- Pings the live Streamlit URL on a schedule
+- Uses long timeouts + retries to tolerate Streamlit “sleep mode”
+- If it still fails after retries, it opens/updates a GitHub Issue
+
+### Dependabot (Automated dependency PRs)
+
+Config: `.github/dependabot.yml`
+
+- Weekly dependency update PRs for `requirements.txt`
+
+---
+
+## Tips & Performance
+
+- Keep notes focused on a single concept for best matches.
+- Chunk long documents to improve recall.
+- Save embeddings to `models/` to avoid recomputation after restart.
+- Use Category and Tags for quick metadata filtering.
+
+---
+
+## Troubleshooting
+
+- Model download fails → check internet; retry; `streamlit cache clear`
+- No results → lower Min similarity, add more notes, or chunk long text
+- High RAM → keep notes concise; save & load embeddings
+- Windows symlink warnings → safe to ignore
+
+---
+
+## License
+
+MIT — do anything
+
+
+================================================================================
+// Path: app.py
+================================================================================
+
+
+import json
+import hashlib
+from pathlib import Path
+import numpy as np
+import streamlit as st
+
+from smartnotes.storage import load_notes, save_notes
+from smartnotes.search import to_uniform_notes, compute_embeddings, cosine_search
+from smartnotes.chunking import chunk_note
+
+st.set_page_config(page_title="Smart Notes (Semantic Search)", layout="wide")
+st.title("🗒️ Smart Notes — Semantic Search (SBERT)")
+st.caption("Search by meaning, not keywords. Model: all-MiniLM-L6-v2")
+
+DATA_PATH = Path(__file__).resolve().parent / "data" / "notes.json"
+EMB_PATH = Path(__file__).resolve().parent / "models" / "note_embeddings.npy"
+
+if "notes" not in st.session_state:
+    st.session_state.notes = to_uniform_notes(load_notes(DATA_PATH))
+if "note_embs" not in st.session_state:
+    st.session_state.note_embs = None
+if "last_hash" not in st.session_state:
+    st.session_state.last_hash = ""
+
+def notes_hash(notes):
+    payload = json.dumps(notes, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    import hashlib
+    return hashlib.sha256(payload).hexdigest()
+
+with st.sidebar:
+    st.header("📚 Notes Manager")
+    with st.expander("➕ Add a Note"):
+        content = st.text_area("Content", height=120)
+        col1, col2 = st.columns(2)
+        with col1:
+            category = st.text_input("Category", value="General")
+        with col2:
+            tags_csv = st.text_input("Tags (comma-separated)", value="")
+        if st.button("Add Note", type="primary"):
+            if content.strip():
+                tags = [t.strip() for t in tags_csv.split(",") if t.strip()]
+                st.session_state.notes.append({"content": content.strip(), "category": category.strip() or "General", "tags": tags})
+                st.success("Note added.")
+            else:
+                st.warning("Please enter some content.")
+
+    with st.expander("🪓 Chunk a Long Note"):
+        long_note = st.text_area("Paste long note", height=120)
+        max_words = st.slider("Max words per chunk", 10, 120, 50, 5)
+        if st.button("Create Chunks"):
+            if long_note.strip():
+                chunks = chunk_note(long_note, max_words=max_words)
+                for ch in chunks:
+                    st.session_state.notes.append({"content": ch, "category": "Chunked", "tags": ["chunk"]})
+                st.success(f"Added {len(chunks)} chunks.")
+            else:
+                st.warning("Please paste a note to chunk.")
+
+    with st.expander("📥 Import / 📤 Export"):
+        uploaded = st.file_uploader("Import notes (JSON list)", type=["json"])
+        if uploaded:
+            try:
+                data = json.load(uploaded)
+                st.session_state.notes.extend(to_uniform_notes(data))
+                st.success(f"Imported {len(data)} notes.")
+            except Exception as e:
+                st.error(f"Import failed: {e}")
+        if st.button("Export notes.json"):
+            st.download_button(
+                "Download notes.json",
+                data=json.dumps(st.session_state.notes, ensure_ascii=False, indent=2).encode("utf-8"),
+                file_name="notes.json",
+                mime="application/json",
+                use_container_width=True
+            )
+
+    if st.button("💾 Save notes to disk"):
+        save_notes(st.session_state.notes, DATA_PATH)
+        st.success(f"Saved to {DATA_PATH}")
+
+current_hash = notes_hash(st.session_state.notes)
+if current_hash != st.session_state.last_hash:
+    st.session_state.note_embs = None
+
+colA, colB = st.columns([2, 1])
+with colA:
+    st.subheader("🔎 Search")
+    query = st.text_input("Type a question or concept", placeholder="e.g., How do Python lists work?")
+    top_k = st.slider("Top K results", 1, 20, 5)
+    min_sim = st.slider("Minimum similarity", 0.0, 1.0, 0.0, 0.01)
+with colB:
+    st.subheader("Filters")
+    categories = sorted(set(n.get("category", "General") for n in st.session_state.notes))
+    selected_cat = st.selectbox("Category", options=["(any)"] + categories)
+    tags_filter = st.text_input("Required tags (comma-separated)", value="")
+    req_tags = [t.strip() for t in tags_filter.split(",") if t.strip()]
+
+if query:
+    if st.session_state.note_embs is None:
+        with st.spinner("Encoding notes (downloads model on first run)..."):
+            st.session_state.note_embs = compute_embeddings(st.session_state.notes)
+            st.session_state.last_hash = current_hash
+
+    category_param = None if selected_cat == "(any)" else selected_cat
+    results = cosine_search(
+        query=query,
+        notes=st.session_state.notes,
+        note_embs=st.session_state.note_embs,
+        top_k=top_k,
+        min_similarity=min_sim,
+        category=category_param,
+        required_tags=req_tags if req_tags else None
+    )
+
+    st.write(f"**Found {len(results)} result(s).**")
+    for i, r in enumerate(results, 1):
+        n = r['note']
+        with st.container(border=True):
+            st.markdown(f"**{i}. Similarity:** `{r['similarity']:.3f}`  "
+                        f"**Category:** `{n.get('category','General')}`  — "
+                        f"**Tags:** `{', '.join(n.get('tags', [])) or '(none)'}`")
+            st.write(n.get('content','').strip())
+else:
+    st.info("Enter a search query to begin. Add notes from the sidebar.")
+
+st.markdown("---")
+st.subheader("📄 All Notes")
+st.dataframe(
+    [{"content": n.get("content",""), "category": n.get("category","General"),
+        "tags": ", ".join(n.get("tags", []))} for n in st.session_state.notes],
+    use_container_width=True, height=300
+)
+
+col1, col2 = st.columns(2)
+with col1:
+    if st.button("💽 Save embeddings (.npy)"):
+        if st.session_state.note_embs is None:
+            st.warning("No embeddings yet. Run a search first.")
+        else:
+            np.save(EMB_PATH, st.session_state.note_embs)
+            st.success(f"Saved: {EMB_PATH}")
+with col2:
+    if st.button("📂 Load embeddings (.npy)"):
+        if EMB_PATH.exists():
+            st.session_state.note_embs = np.load(EMB_PATH)
+            st.success(f"Loaded: {EMB_PATH}")
+        else:
+            st.warning("No saved embeddings found.")
+
+
+================================================================================
+// Path: dump_project.py
+================================================================================
+
+import os
+import sys
+import argparse
+from datetime import datetime
+from typing import Iterable, List, Set, Tuple
+
+# ---------- Defaults tuned for StockAI ----------
+DEFAULT_ROOT = "."
+DEFAULT_OUTPUT = "dump.txt"
+DEFAULT_MAX_FILE_SIZE = 1 * 1024 * 1024  # 1 MB
+
+# Folders we usually exclude from **tree** to avoid noise; use --tree-all to include anyway
+TREE_EXCLUDE_ANYWHERE: Set[str] = {".git", ".venv", "__pycache__", ".idea", ".vscode"}
+
+# Folders we exclude from **content**, but still show in the tree
+CONTENT_EXCLUDE_ANYWHERE: Set[str] = {
+    ".git", ".venv", "__pycache__", ".idea", ".vscode", "node_modules",
+    "dist", "build", ".mastra",
+    # project artifacts
+    "backtests", "notebooks",
+}
+
+# Filenames to ignore for content
+IGNORE_FILES_ANYWHERE: Set[str] = {
+    ".env", ".env.local", ".python-version", "Pipfile.lock",
+    "package-lock.json", "tsconfig.json", "cookies.txt",
+}
+
+# Always include these names (even without extensions) in content
+INCLUDE_FILENAMES: Set[str] = {"Makefile", "Dockerfile"}
+
+# Binary-ish extensions (content skipped; still listed in tree)
+BINARY_EXTS: Set[str] = {
+    # archives / binaries
+    ".zip", ".gz", ".tar", ".rar", ".7z", ".exe", ".dll", ".so", ".a",
+    # db / parquet / arrow
+    ".sqlite", ".sqlite3", ".db", ".db-journal", ".parquet", ".arrow",
+    # images
+    ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tiff", ".ico", ".webp",
+    # docs
+    ".pdf", ".doc", ".docx", ".ppt", ".pptx", ".xls", ".xlsx",
+    # audio/video
+    ".mp3", ".wav", ".m4a", ".mp4", ".mov", ".avi", ".mkv",
+}
+
+# Text/code extensions included by default for content
+DEFAULT_INCLUDE_EXTS: Set[str] = {
+    ".py", ".toml", ".yaml", ".yml", ".json", ".md", ".txt", ".cfg", ".ini",
+    ".sql", ".sh", ".bat", ".ps1", ".html", ".css", ".js", ".ts", ".tsx", ".jsx",
+}
+# ------------------------------------------------
+
+def parse_args():
+    p = argparse.ArgumentParser(description="Dump project TREE + text/code contents into a single file.")
+    p.add_argument("--root", default=DEFAULT_ROOT, help="Root directory to scan")
+    p.add_argument("--output", default=DEFAULT_OUTPUT, help="Output file path")
+    p.add_argument("--max-size", type=int, default=DEFAULT_MAX_FILE_SIZE, help="Max file size (bytes) for content")
+    p.add_argument("--include-ext", default=",".join(sorted(DEFAULT_INCLUDE_EXTS)),
+                   help="Comma-separated list of file extensions to include as content (e.g. .py,.toml,.yaml)")
+    p.add_argument("--tree-all", action="store_true", help="Include ALL directories in the tree (even .git/.venv)")
+    p.add_argument("--no-content", action="store_true", help="Only print the tree (no file contents)")
+    p.add_argument("--placeholders", action="store_true",
+                   help="Write placeholder blocks for skipped files (binary/large/not-included)")
+    return p.parse_args()
+
+def _normalize_exts(s: str) -> Set[str]:
+    exts = set()
+    for raw in s.split(","):
+        e = raw.strip()
+        if not e:
+            continue
+        if not e.startswith("."):
+            e = "." + e
+        exts.add(e.lower())
+    return exts
+
+def is_probably_binary(filepath: str, chunk_size: int = 1024) -> bool:
+    try:
+        with open(filepath, "rb") as f:
+            chunk = f.read(chunk_size)
+            if not chunk:
+                return False
+            if b"\0" in chunk:
+                return True
+            text_chars = bytearray({7,8,9,10,12,13,27} | set(range(0x20, 0x100)) - {0x7F})
+            non_text = sum(1 for b in chunk if b not in text_chars)
+            return (non_text / max(1, len(chunk))) > 0.30
+    except Exception:
+        return True
+
+def should_hide_in_tree(name: str, include_all: bool) -> bool:
+    return (name in TREE_EXCLUDE_ANYWHERE) and (not include_all)
+
+def should_skip_content_dir(name: str) -> bool:
+    return name in CONTENT_EXCLUDE_ANYWHERE
+
+def should_include_content(fname: str, include_exts: Set[str]) -> bool:
+    if fname in INCLUDE_FILENAMES:
+        return True
+    base, ext = os.path.splitext(fname)
+    ext = ext.lower()
+    if ext in BINARY_EXTS:
+        return False
+    if include_exts and ext not in include_exts:
+        return False
+    return True
+
+def tree_lines(root: str, include_all: bool) -> Tuple[List[str], int, int]:
+    """
+    Return (lines, dir_count, file_count) for a pretty tree.
+    """
+    lines: List[str] = []
+    dir_count = 0
+    file_count = 0
+
+    def walk(dir_path: str, prefix: str = ""):
+        nonlocal dir_count, file_count
+        try:
+            entries = sorted(os.scandir(dir_path), key=lambda e: (not e.is_dir(), e.name.lower()))
+        except PermissionError:
+            return
+        # filter only for tree display
+        entries = [e for e in entries if not (e.is_dir() and should_hide_in_tree(e.name, include_all))]
+        total = len(entries)
+        for idx, e in enumerate(entries):
+            connector = "└── " if idx == total - 1 else "├── "
+            if e.is_dir():
+                lines.append(f"{prefix}{connector}{e.name}/")
+                dir_count += 1
+                next_prefix = f"{prefix}{'    ' if idx == total - 1 else '│   '}"
+                walk(e.path, next_prefix)
+            else:
+                file_count += 1
+                lines.append(f"{prefix}{connector}{e.name}")
+
+    root_label = os.path.basename(os.path.abspath(root)) or root
+    lines.append(f"{root_label}/")
+    walk(root)
+    return lines, dir_count, file_count
+
+def write_header(dump, title: str):
+    sep = "=" * max(80, len(title) + 10)
+    dump.write(f"{sep}\n")
+    dump.write(f"{title}\n")
+    dump.write(f"{sep}\n\n")
+
+def write_file_header(dump, rel_path: str):
+    header = f"// Path: {rel_path}"
+    sep_len = max(80, len(header))
+    dump.write("=" * sep_len + "\n")
+    dump.write(header + "\n")
+    dump.write("=" * sep_len + "\n\n")
+
+def iter_all_files(root: str) -> Iterable[str]:
+    for cur_root, dirs, files in os.walk(root, topdown=True):
+        dirs[:] = sorted(dirs)
+        for fname in sorted(files):
+            yield os.path.join(cur_root, fname)
+
+def main():
+    args = parse_args()
+    root = args.root
+    out_path = args.output
+    include_exts = _normalize_exts(args.include_ext)
+
+    if not os.path.isdir(root):
+        print(f"ERROR: root directory not found: {root}")
+        sys.exit(1)
+
+    with open(out_path, "w", encoding="utf-8", errors="ignore") as dump:
+        # 1) Project metadata
+        write_header(dump, "PROJECT SUMMARY")
+        dump.write(f"Generated: {datetime.utcnow().isoformat(timespec='seconds')}Z\n")
+        dump.write(f"Root: {os.path.abspath(root)}\n")
+        dump.write(f"Python: {sys.version.split()[0]}\n\n")
+
+        # 2) Tree
+        write_header(dump, "PROJECT TREE")
+        lines, dcnt, fcnt = tree_lines(root, include_all=args.tree_all)
+        dump.write("\n".join(lines) + "\n\n")
+        dump.write(f"Directories: {dcnt}  Files: {fcnt}\n\n")
+
+        if args.no_content:
+            print(f"Done (tree only). Wrote {out_path}")
+            return
+
+        # 3) File contents (text/code only)
+        write_header(dump, "FILE CONTENTS")
+        processed = 0
+        skipped = 0
+
+        for fpath in iter_all_files(root):
+            rel = os.path.relpath(fpath, root).replace("\\", "/")
+            fname = os.path.basename(fpath)
+            parent = os.path.basename(os.path.dirname(fpath))
+
+            # Skip content if under excluded dirs
+            if parent in CONTENT_EXCLUDE_ANYWHERE or any(p in CONTENT_EXCLUDE_ANYWHERE for p in rel.split("/") if p):
+                # still optionally write placeholder
+                if args.placeholders:
+                    write_file_header(dump, rel)
+                    dump.write(f"// [skipped: directory excluded from content]\n\n")
+                skipped += 1
+                continue
+
+            # Skip content by rule
+            if not should_include_content(fname, include_exts):
+                if args.placeholders:
+                    write_file_header(dump, rel)
+                    dump.write(f"// [skipped: extension not in include list]\n\n")
+                skipped += 1
+                continue
+
+            # Size & binary checks
+            try:
+                size = os.path.getsize(fpath)
+            except OSError as e:
+                if args.placeholders:
+                    write_file_header(dump, rel)
+                    dump.write(f"// [skipped: stat error: {e}]\n\n")
+                skipped += 1
+                continue
+
+            if size > args.max_size:
+                if args.placeholders:
+                    write_file_header(dump, rel)
+                    dump.write(f"// [skipped: large file ~{size} bytes]\n\n")
+                skipped += 1
+                continue
+
+            if is_probably_binary(fpath):
+                if args.placeholders:
+                    write_file_header(dump, rel)
+                    dump.write(f"// [skipped: binary-like file]\n\n")
+                skipped += 1
+                continue
+
+            # Emit content
+            try:
+                with open(fpath, "r", encoding="utf-8", errors="ignore") as src:
+                    content = src.read()
+                write_file_header(dump, rel)
+                dump.write(content)
+                dump.write("\n\n")
+                processed += 1
+                if processed % 50 == 0:
+                    print(f"... wrote {processed} files")
+            except Exception as e:
+                if args.placeholders:
+                    write_file_header(dump, rel)
+                    dump.write(f"// [skipped: read error: {e}]\n\n")
+                skipped += 1
+                continue
+
+        dump.write(f"\n// Summary: wrote {processed} files, skipped {skipped} files.\n")
+
+    print(f"Done. TREE + contents written to {out_path}")
+
+if __name__ == "__main__":
+    main()
+
+
+================================================================================
+// Path: requirements.txt
+================================================================================
+
+
+sentence-transformers>=2.7.0
+numpy>=1.24.0
+pandas>=2.0.0
+streamlit>=1.31.0
+scikit-learn>=1.3.0
+
+
+================================================================================
+// Path: .github/dependabot.yml
+================================================================================
+
+version: 2
+updates:
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+
+
+================================================================================
+// Path: .github/workflows/ci.yml
+================================================================================
+
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12"]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Upgrade pip
+        run: python -m pip install --upgrade pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Verify dependency health
+        run: python -m pip check
+
+      - name: Syntax check (compile)
+        run: python -m compileall -q .
+
+      - name: Import smoke check
+        run: python -c "import smartnotes; print('smartnotes import ok')"
+
+      - name: Run tests (only if tests/ exists)
+        if: ${{ hashFiles('tests/**') != '' }}
+        run: |
+          pip install pytest
+          pytest -q
+
+
+================================================================================
+// Path: .github/workflows/uptime.yml
+================================================================================
+
+name: Uptime Check (Streamlit)
+
+on:
+  schedule:
+    # Weekly (Mon 14:00 UTC). Change to daily if you want.
+    - cron: "0 14 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  uptime:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wake + check deployed site (sleep-mode tolerant)
+        id: check
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          URL="https://smartnote.streamlit.app"
+
+          echo "Checking $URL (Streamlit may cold-start)."
+          # Multiple attempts to tolerate cold start.
+          # 1) long timeout
+          # 2) wait and retry (app may still be booting)
+          # 3) final retry
+          for i in 1 2 3; do
+            echo "Attempt $i..."
+            code="$(curl -sSL -o /dev/null -w "%{http_code}" \
+              --connect-timeout 20 \
+              --max-time 150 \
+              --retry 2 \
+              --retry-delay 5 \
+              --retry-all-errors \
+              "$URL" || echo "000")"
+
+            echo "HTTP status: $code"
+            if [[ "$code" =~ ^2|^3 ]]; then
+              echo "Site reachable."
+              exit 0
+            fi
+
+            # Backoff to give Streamlit time to wake
+            sleep $((i * 20))
+          done
+
+          echo "Site not reachable after retries."
+          exit 1
+
+      - name: Create or update issue if still down
+        if: steps.check.outcome == 'failure'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const title = "Uptime check failed - smartnote.streamlit.app";
+
+            const q = `repo:${owner}/${repo} is:issue is:open in:title "${title}"`;
+            const existing = await github.rest.search.issuesAndPullRequests({ q });
+
+            const now = new Date().toISOString();
+            const bodyLine = `- ${now}: Uptime check failed after cold-start retries.`;
+
+            if (existing.data.items.length > 0) {
+              const issue_number = existing.data.items[0].number;
+              await github.rest.issues.createComment({
+                owner, repo, issue_number,
+                body: bodyLine
+              });
+            } else {
+              await github.rest.issues.create({
+                owner, repo,
+                title,
+                body: `Automated monitoring detected downtime.\n\n${bodyLine}\n`
+              });
+            }
+
+      - name: Fail job if still down
+        if: steps.check.outcome == 'failure'
+        run: exit 1
+
+
+================================================================================
+// Path: data/notes.json
+================================================================================
+
+[
+  {
+    "content": "Python lists are mutable sequences used to store collections of items. They can contain mixed types and are defined using square brackets.",
+    "category": "Python Basics",
+    "tags": [
+      "data structures",
+      "lists"
+    ]
+  },
+  {
+    "content": "Lists in Python can be modified after creation. Common operations include append(), extend(), and insert().",
+    "category": "Python Basics",
+    "tags": [
+      "lists",
+      "methods"
+    ]
+  },
+  {
+    "content": "Data structures are fundamental building blocks in programming. They help organize and store data efficiently.",
+    "category": "CS Theory",
+    "tags": [
+      "data structures"
+    ]
+  },
+  {
+    "content": "Arrays in NumPy provide efficient storage and operations for numerical data. They are widely used in scientific computing.",
+    "category": "NumPy",
+    "tags": [
+      "arrays",
+      "numerical"
+    ]
+  },
+  {
+    "content": "Object-oriented programming in Python uses classes and objects. Classes define the structure and behavior of objects.",
+    "category": "OOP",
+    "tags": [
+      "classes",
+      "objects"
+    ]
+  },
+  {
+    "content": "The pandas library is built on top of NumPy and provides powerful data manipulation tools through DataFrames.",
+    "category": "Pandas",
+    "tags": [
+      "dataframes",
+      "analysis"
+    ]
+  },
+  {
+    "content": "Version control with Git helps track changes in code. Common commands include commit, push, and pull.",
+    "category": "Tooling",
+    "tags": [
+      "git",
+      "version control"
+    ]
+  },
+  {
+    "content": "Python functions are defined using the def keyword. They can accept parameters and return values.",
+    "category": "Python Basics",
+    "tags": [
+      "functions"
+    ]
+  }
+]
+
+================================================================================
+// Path: smartnotes/__init__.py
+================================================================================
+
+# smartnotes package
+__all__ = ['embeddings', 'search', 'storage', 'chunking']
+
+
+================================================================================
+// Path: smartnotes/chunking.py
+================================================================================
+
+
+from __future__ import annotations
+from typing import List
+
+def chunk_note(note: str, max_words: int = 50) -> List[str]:
+    words = note.split()
+    return [' '.join(words[i:i+max_words]) for i in range(0, len(words), max_words)]
+
+
+================================================================================
+// Path: smartnotes/embeddings.py
+================================================================================
+
+
+from __future__ import annotations
+from sentence_transformers import SentenceTransformer
+import numpy as np
+
+_MODEL = None
+
+def get_model(device: str = 'cpu') -> SentenceTransformer:
+    global _MODEL
+    if _MODEL is None:
+        _MODEL = SentenceTransformer('all-MiniLM-L6-v2')
+        try:
+            _MODEL.to(device)
+        except Exception:
+            pass
+    return _MODEL
+
+def l2_normalize(X: np.ndarray, axis: int = 1, eps: float = 1e-12) -> np.ndarray:
+    norms = np.linalg.norm(X, axis=axis, keepdims=True) + eps
+    return X / norms
+
+def encode_texts(texts: list[str], device: str = 'cpu', normalize: bool = True) -> np.ndarray:
+    model = get_model(device=device)
+    embs = model.encode(texts, show_progress_bar=False)
+    if normalize:
+        if embs.ndim == 1:
+            embs = embs / (np.linalg.norm(embs) + 1e-12)
+        else:
+            embs = l2_normalize(embs, axis=1)
+    return embs
+
+
+================================================================================
+// Path: smartnotes/search.py
+================================================================================
+
+
+from __future__ import annotations
+import numpy as np
+from typing import Optional
+from .embeddings import encode_texts
+
+def to_uniform_notes(notes_raw: list) -> list[dict]:
+    uniform = []
+    for n in notes_raw:
+        if isinstance(n, str):
+            uniform.append({'content': n, 'category': 'General', 'tags': []})
+        elif isinstance(n, dict):
+            uniform.append({
+                'content': n.get('content', ''),
+                'category': n.get('category', 'General'),
+                'tags': n.get('tags', []) or []
+            })
+        else:
+            raise TypeError(f'Unsupported note type: {type(n)}')
+    return uniform
+
+def compute_embeddings(notes: list[dict]) -> np.ndarray:
+    texts = [n['content'] for n in notes]
+    return encode_texts(texts, device='cpu', normalize=True)
+
+def cosine_search(query: str, notes: list[dict], note_embs: np.ndarray, top_k: int = 5,
+                  min_similarity: float = 0.0,
+                  category: Optional[str] = None,
+                  required_tags: Optional[list[str]] = None) -> list[dict]:
+    if not notes or note_embs is None or len(note_embs) == 0:
+        return []
+    q_emb = encode_texts([query], device='cpu', normalize=True)[0]
+    sims = note_embs @ q_emb
+    idx_sorted = np.argsort(sims)[::-1]
+
+    results = []
+    for idx in idx_sorted:
+        sim = float(sims[idx])
+        if sim < min_similarity:
+            continue
+        note = notes[idx]
+        if category and note.get('category') != category:
+            continue
+        if required_tags:
+            tags = set(t.lower() for t in (note.get('tags') or []))
+            if not set(t.lower() for t in required_tags).issubset(tags):
+                continue
+        results.append({'index': int(idx), 'note': note, 'similarity': sim})
+        if len(results) >= top_k:
+            break
+    return results
+
+
+================================================================================
+// Path: smartnotes/storage.py
+================================================================================
+
+
+from __future__ import annotations
+import json
+from pathlib import Path
+
+DEFAULT_PATH = Path(__file__).resolve().parent.parent / "data" / "notes.json"
+
+def load_notes(path = DEFAULT_PATH) -> list:
+    p = Path(path)
+    if not p.exists():
+        return []
+    return json.loads(p.read_text(encoding="utf-8"))
+
+def save_notes(notes: list, path = DEFAULT_PATH) -> None:
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(notes, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+
+// Summary: wrote 15 files, skipped 43 files.

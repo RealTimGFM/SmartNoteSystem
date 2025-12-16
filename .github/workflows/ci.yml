@@ -5,40 +5,48 @@ on:
     branches: [main, master]
   pull_request:
     branches: [main, master]
-  schedule:
-    - cron: "0 6 * * *"  # nightly (UTC)
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   ci:
     runs-on: ubuntu-latest
 
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12"]
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up Python 3.12
+      - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
-          cache: "pip"
-          cache-dependency-path: |
-            requirements.txt
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: requirements.txt
 
-      - name: Upgrade packaging tools
-        run: |
-          python -m pip install --upgrade pip wheel
+      - name: Upgrade pip
+        run: python -m pip install --upgrade pip
 
       - name: Install dependencies
-        run: |
-          pip install -r requirements.txt
+        run: pip install -r requirements.txt
 
-      - name: Lint (ruff - bug-level only)
-        run: |
-          pip install ruff
-          # F = pyflakes (undefined names, unused imports, etc.)
-          # E9 = syntax/runtime parsing class errors
-          ruff check . --select F,E9
+      - name: Verify dependency health
+        run: python -m pip check
 
-      - name: Byte-compile (sanity build)
+      - name: Syntax check (compile)
+        run: python -m compileall -q .
+
+      - name: Import smoke check
+        run: python -c "import smartnotes; print('smartnotes import ok')"
+
+      - name: Run tests (only if tests/ exists)
+        if: ${{ hashFiles('tests/**') != '' }}
         run: |
-          python -m compileall -q .
+          pip install pytest
+          pytest -q

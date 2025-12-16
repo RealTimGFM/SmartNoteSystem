@@ -25,7 +25,6 @@ if "last_hash" not in st.session_state:
 
 def notes_hash(notes):
     payload = json.dumps(notes, sort_keys=True, ensure_ascii=False).encode("utf-8")
-    import hashlib
     return hashlib.sha256(payload).hexdigest()
 
 with st.sidebar:
