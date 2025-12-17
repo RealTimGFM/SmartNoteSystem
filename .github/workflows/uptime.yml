@@ -1,36 +1,36 @@
-name: Uptime Check (Streamlit)
+name: Wake Streamlit App
 
 on:
-  schedule:
-    # Weekly (Mon 14:00 UTC). Change to daily if you want.
-    - cron: "0 14 * * 1"
   workflow_dispatch:
+    inputs:
+      url:
+        description: "URL to wake (default is your Streamlit app)"
+        required: false
+        default: "https://smartnote.streamlit.app"
+
+concurrency:
+  group: wake-streamlit-app
+  cancel-in-progress: true
 
 permissions:
   contents: read
-  issues: write
 
 jobs:
-  uptime:
+  wake:
     runs-on: ubuntu-latest
     steps:
-      - name: Wake + check deployed site (sleep-mode tolerant)
-        id: check
-        continue-on-error: true
+      - name: Wake app (sleep-mode tolerant)
         run: |
           set -euo pipefail
-          URL="https://smartnote.streamlit.app"
+          URL="${{ github.event.inputs.url }}"
+          echo "Waking: $URL"
 
-          echo "Checking $URL (Streamlit may cold-start)."
-          # Multiple attempts to tolerate cold start.
-          # 1) long timeout
-          # 2) wait and retry (app may still be booting)
-          # 3) final retry
+          # Try multiple times to tolerate cold-start.
           for i in 1 2 3; do
             echo "Attempt $i..."
             code="$(curl -sSL -o /dev/null -w "%{http_code}" \
               --connect-timeout 20 \
-              --max-time 150 \
+              --max-time 180 \
               --retry 2 \
               --retry-delay 5 \
               --retry-all-errors \
@@ -38,46 +38,12 @@ jobs:
 
             echo "HTTP status: $code"
             if [[ "$code" =~ ^2|^3 ]]; then
-              echo "Site reachable."
+              echo "App is reachable."
               exit 0
             fi
 
-            # Backoff to give Streamlit time to wake
-            sleep $((i * 20))
+            sleep $((i * 15))
           done
 
-          echo "Site not reachable after retries."
+          echo "App not reachable after retries."
           exit 1
-
-      - name: Create or update issue if still down
-        if: steps.check.outcome == 'failure'
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const owner = context.repo.owner;
-            const repo = context.repo.repo;
-            const title = "Uptime check failed - smartnote.streamlit.app";
-
-            const q = `repo:${owner}/${repo} is:issue is:open in:title "${title}"`;
-            const existing = await github.rest.search.issuesAndPullRequests({ q });
-
-            const now = new Date().toISOString();
-            const bodyLine = `- ${now}: Uptime check failed after cold-start retries.`;
-
-            if (existing.data.items.length > 0) {
-              const issue_number = existing.data.items[0].number;
-              await github.rest.issues.createComment({
-                owner, repo, issue_number,
-                body: bodyLine
-              });
-            } else {
-              await github.rest.issues.create({
-                owner, repo,
-                title,
-                body: `Automated monitoring detected downtime.\n\n${bodyLine}\n`
-              });
-            }
-
-      - name: Fail job if still down
-        if: steps.check.outcome == 'failure'
-        run: exit 1

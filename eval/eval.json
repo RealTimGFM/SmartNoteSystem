@@ -1,0 +1,42 @@
+[
+  {
+    "query": "pandas data manipulation",
+    "expected_text_contains": ["pandas", "data"],
+    "expected_category": "Pandas"
+  },
+  {
+    "query": "numpy arrays efficient numerical operations",
+    "expected_text_contains": ["numpy", "array"],
+    "expected_category": "NumPy"
+  },
+  {
+    "query": "what are data structures used for",
+    "expected_text_contains": ["data structures", "fundamental"],
+    "expected_category": "CS Theory"
+  },
+  {
+    "query": "python list is mutable",
+    "expected_text_contains": ["lists", "mutable"],
+    "expected_category": "Python Basics"
+  },
+  {
+    "query": "python list append",
+    "expected_text_contains": ["append"],
+    "expected_category": "Python Basics"
+  },
+  {
+    "query": "object oriented programming classes and objects",
+    "expected_text_contains": ["classes", "objects"],
+    "expected_category": "OOP"
+  },
+  {
+    "query": "pandas built on numpy",
+    "expected_text_contains": ["pandas", "numpy"],
+    "expected_category": "Pandas"
+  },
+  {
+    "query": "numpy storage operations for numerical data",
+    "expected_text_contains": ["numpy", "numerical"],
+    "expected_category": "NumPy"
+  }
+]

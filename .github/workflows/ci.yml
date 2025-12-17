@@ -39,6 +39,11 @@ jobs:
       - name: Verify dependency health
         run: python -m pip check
 
+      - name: Lint (ruff)
+        run: |
+          python -m pip install ruff
+          ruff check .
+
       - name: Syntax check (compile)
         run: python -m compileall -q .
 

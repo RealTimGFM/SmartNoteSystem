@@ -1,0 +1,13 @@
+README.md
+pyproject.toml
+smartnotes/__init__.py
+smartnotes/chunking.py
+smartnotes/embeddings.py
+smartnotes/extract.py
+smartnotes/search.py
+smartnotes/storage.py
+smartnotesystem.egg-info/PKG-INFO
+smartnotesystem.egg-info/SOURCES.txt
+smartnotesystem.egg-info/dependency_links.txt
+smartnotesystem.egg-info/top_level.txt
+tests/test_search.py

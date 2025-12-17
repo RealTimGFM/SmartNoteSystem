@@ -1,35 +1,109 @@
-# Smart Notes — Semantic Search with SBERT & Streamlit
+# Smart Notes — Semantic Search (SBERT) + Streamlit
 
 [![CI](https://github.com/RealTimGFM/SmartNoteSystem/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/RealTimGFM/SmartNoteSystem/actions/workflows/ci.yml)
-[![Uptime Check](https://github.com/RealTimGFM/SmartNoteSystem/actions/workflows/uptime.yml/badge.svg?branch=main)](https://github.com/RealTimGFM/SmartNoteSystem/actions/workflows/uptime.yml)
+[![Wake Streamlit App](https://github.com/RealTimGFM/SmartNoteSystem/actions/workflows/uptime.yml/badge.svg)](https://github.com/RealTimGFM/SmartNoteSystem/actions/workflows/uptime.yml)
 [![Live App](https://img.shields.io/badge/Streamlit-Live%20App-brightgreen?logo=streamlit)](https://smartnote.streamlit.app)
 
-Search your notes by meaning (not just keywords). This app converts notes to Sentence-BERT embeddings and ranks results with cosine similarity. It ships with a clean Streamlit UI and a tiny CLI.
+Search your notes by **meaning**, not just keywords. Notes are embedded with Sentence‑BERT (`all-MiniLM-L6-v2`) and ranked using three modes:
 
-## Live Demo
+- **Dense (AI meaning search)**
+- **BM25 (keyword search)**
+- **Hybrid (mix of both)**
 
-- https://smartnote.streamlit.app
-
-## Features
-
-- Reactive UI (Streamlit): type to search, results update instantly
-- Add / import / export notes (JSON)
-- Categories & tags with filters
-- Chunk long notes by word count
-- Save / load embeddings for faster startup
-- CLI for terminal searches
-- CPU-friendly; GPU optional
+Live app: https://smartnote.streamlit.app
 
 ---
 
-## Quickstart (Local)
+## What each Search Mode does (simple explanation)
+
+### 1) Dense (AI meaning search)
+**What it does**
+- Turns your notes and your query into “meaning vectors” (**embeddings**).
+- Finds notes that are **similar in meaning**, even if the exact words are different.
+
+**Simple example**
+- Note: “I’m good at database design and indexing”
+- Query: “what are my skills”
+- Dense can still match because the meaning is close.
+
+**When to use**
+- When you remember the idea but not the exact words.
+
+---
+
+### 2) BM25 (keyword search)
+**What it does**
+- Works like a classic search engine.
+- Finds notes that share **the same keywords** as your query.
+
+**Simple example**
+- Query includes “pandas” → BM25 strongly prefers notes containing “pandas”.
+
+**When to use**
+- When you know the exact word/name/term you want (library names, error messages, code terms).
+
+---
+
+### 3) Hybrid (mix of meaning + keywords)
+**What it does**
+- Runs **Dense + BM25** and blends the scores.
+- `BM25 weight` controls the mix:
+  - Higher weight → more keyword-focused
+  - Lower weight → more meaning-focused
+
+**When to use**
+- Most of the time. It usually feels best because it handles both:
+  - paraphrases (Dense strength)
+  - exact words (BM25 strength)
+
+---
+
+## What this app does (important)
+
+This is **retrieval**, not ChatGPT-style Q&A.
+
+If you add a note containing:
+
+> “Alexander III of Macedon … most commonly known as Alexander the Great …”
+
+…and you search: **“what is the full name of alexander”**, the app will return the **best matching note(s)** (likely the Alexander note).  
+It does **not** automatically extract one final answer unless you add an extra “answer extraction” step.
+
+---
+
+## Features
+
+### Search
+- Dense / BM25 / Hybrid retrieval
+- Filters:
+  - Category
+  - Required tags
+  - Minimum similarity (Dense/Hybrid)
+  - Top‑K results
+
+### Notes management
+- Add notes (content + category + tags)
+- Chunk long notes into smaller notes (often improves search)
+- Import / export `notes.json`
+- Edit notes in a table (`st.data_editor`) and apply changes
+- (Optional) Save/load embeddings locally
+
+### Upload documents
+Upload common “text extractable” formats and store them as notes:
+- Text-like: `txt`, `md`, `csv`, `json`, `log`, `py`, `sql`, `yaml/yml`
+- Docs: `pdf`, `docx`, `rtf`
+- Optional auto-chunking for long files
+
+---
+
+## Run locally
+
+> Entry point is `app.py`. Run it with Streamlit (not plain `python`).
 
 ```bash
-# Clone
 git clone https://github.com/RealTimGFM/SmartNoteSystem.git
 cd SmartNoteSystem
 
-# (Recommended) create a virtual env
 python -m venv .venv
 
 # Windows
@@ -38,125 +112,41 @@ python -m venv .venv
 # macOS / Linux
 source .venv/bin/activate
 
-# Install deps
 pip install -r requirements.txt
-
-# Run the app
 streamlit run app.py
-# Open: http://localhost:8501
 ```
 
-> Note: First run downloads the SBERT model (~100 MB). CPU is fine; ignore CUDA/GPU warnings.
+Local URL: http://localhost:8501
 
 ---
 
-## Using the App
-
-1. Add notes in the sidebar (or import a JSON).
-2. Enter a query (e.g., “How do Python lists work?”).
-3. Adjust Top K / Min similarity; filter by Category / Tags.
-4. Click **Save notes** to write to `data/notes.json`.
-5. Optionally **Save embeddings** to `models/note_embeddings.npy` (and load later).
-
-**Streamlit Cloud note:** Streamlit Community Cloud apps can sleep/cold-start. Treat exports as your “source of truth” if you care about keeping notes long-term.
-
----
-
-## CLI Usage
+## Evaluate retrieval quality
 
 ```bash
-python cli.py --query "object oriented programming" --top_k 5 --min_similarity 0.4
+python scripts/eval_retrieval.py --mode hybrid --bm25-weight 0.35 --k 5 --show-misses
+python scripts/eval_retrieval.py --fast --k 5 --show-misses   # BM25 only (no model download)
 ```
 
 ---
 
-## Project Structure
+## DevOps (GitHub Actions)
 
-```
-SmartNoteSystem/
-├─ app.py                     # Streamlit UI (entrypoint)
-├─ cli.py                     # Terminal search tool
-├─ smartnotes/
-│  ├─ __init__.py
-│  ├─ embeddings.py           # SBERT loading + encoding
-│  ├─ search.py               # cosine search, filters
-│  ├─ storage.py              # load/save notes JSON
-│  └─ chunking.py             # split long notes
-├─ data/
-│  └─ notes.json              # sample notes (edit/replace)
-├─ models/                    # optional saved embeddings
-└─ requirements.txt
-```
-
----
-
-## How It Works
-
-- Model: `all-MiniLM-L6-v2` (Sentence-Transformers) → 384-dim embeddings
-- Similarity: cosine similarity (dot product on L2-normalized vectors)
-- Ranking: sort by similarity, highest first
-
----
-
-## Deployment (Streamlit Community Cloud)
-
-This project is deployed on Streamlit Community Cloud using:
-
-- **Entrypoint:** `app.py`
-- **Auto-deploy:** pushing to the connected branch triggers a redeploy
-- **Python version:** Streamlit Community Cloud defaults to Python 3.12 (configurable in Advanced settings)
-
-Live app: https://smartnote.streamlit.app
-
----
-
-## DevOps & Automation
-
-This repo includes lightweight, CV-friendly automation:
-
-### CI (GitHub Actions)
-
-Workflow: `.github/workflows/ci.yml`
-
-Runs on pushes + pull requests to `main`:
+### CI (`.github/workflows/ci.yml`)
+Runs on pushes + PRs:
 - installs dependencies
-- runs quick sanity checks (lint/compile/import)
-- runs tests automatically if you add a `tests/` folder
+- lints with **ruff**
+- runs tests with **pytest**
 
-### Uptime Check (GitHub Actions)
+### Wake Streamlit App (`.github/workflows/uptime.yml`)
+Streamlit Community Cloud apps can sleep when idle. This repo includes a **manual** wake workflow (no cron / no background pings).
 
-Workflow: `.github/workflows/uptime.yml`
-
-- Pings the live Streamlit URL on a schedule
-- Uses long timeouts + retries to tolerate Streamlit “sleep mode”
-- If it still fails after retries, it opens/updates a GitHub Issue
-
-### Dependabot (Automated dependency PRs)
-
-Config: `.github/dependabot.yml`
-
-- Weekly dependency update PRs for `requirements.txt`
-
----
-
-## Tips & Performance
-
-- Keep notes focused on a single concept for best matches.
-- Chunk long documents to improve recall.
-- Save embeddings to `models/` to avoid recomputation after restart.
-- Use Category and Tags for quick metadata filtering.
-
----
-
-## Troubleshooting
-
-- Model download fails → check internet; retry; `streamlit cache clear`
-- No results → lower Min similarity, add more notes, or chunk long text
-- High RAM → keep notes concise; save & load embeddings
-- Windows symlink warnings → safe to ignore
+How to use:
+1. GitHub → Actions
+2. Wake Streamlit App
+3. Run workflow (URL defaults to https://smartnote.streamlit.app)
 
 ---
 
 ## License
 
-MIT — do anything
+MIT
