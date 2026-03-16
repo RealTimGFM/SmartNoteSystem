@@ -7,7 +7,7 @@ scikit-learn>=1.3.0
 # Embeddings
 torch>=2.2,<2.7
 transformers>=4.41,<5
-sentence-transformers>=2.7,<4.1
+sentence-transformers>=2.7,<5.4
 
 # Document upload
 pypdf>=5.0.0
